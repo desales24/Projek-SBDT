@@ -1,0 +1,160 @@
+services:
+  node-jakarta-primary:
+    image: postgres:19-alpine
+    container_name: node-jakarta-primary
+    hostname: node-jakarta-primary
+    # restart: "no" agar simulasi crash (SIGKILL / stop) di Skenario 3 & 5 tidak otomatis hidup kembali
+    restart: "no"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-sbdt_bank}
+      REPLICATOR_USER: ${REPLICATOR_USER:-replicator}
+      REPLICATOR_PASSWORD: ${REPLICATOR_PASSWORD:-replicator_pass}
+    ports:
+      - "5432:5432"
+    volumes:
+      # Catatan PostgreSQL 18+/19: PGDATA default adalah /var/lib/postgresql/19/docker,
+      # sehingga volume harus di-mount ke /var/lib/postgresql (bukan /var/lib/postgresql/data)
+      - jakarta_primary_data:/var/lib/postgresql
+      - ./docker/postgres/init-primary:/docker-entrypoint-initdb.d:ro
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - max_prepared_transactions=10
+      - -c
+      - log_checkpoints=on
+      - -c
+      - max_wal_senders=5
+      - -c
+      - max_replication_slots=5
+      - -c
+      - wal_keep_size=128MB
+      - -c
+      - hot_standby=on
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-sbdt_bank}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - sbdt-net
+
+  node-jakarta-replica:
+    image: postgres:19-alpine
+    container_name: node-jakarta-replica
+    hostname: node-jakarta-replica
+    restart: "no"
+    depends_on:
+      node-jakarta-primary:
+        condition: service_healthy
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-sbdt_bank}
+      REPLICATOR_USER: ${REPLICATOR_USER:-replicator}
+      REPLICATOR_PASSWORD: ${REPLICATOR_PASSWORD:-replicator_pass}
+      PRIMARY_HOST: node-jakarta-primary
+      PRIMARY_PORT: "5432"
+      REPLICATION_SLOT: jakarta_replica_slot
+    ports:
+      - "5433:5432"
+    volumes:
+      - jakarta_replica_data:/var/lib/postgresql
+      - ./docker/postgres/replica-entrypoint.sh:/usr/local/bin/replica-entrypoint.sh:ro
+    entrypoint: ["/bin/bash", "/usr/local/bin/replica-entrypoint.sh"]
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - max_prepared_transactions=10
+      - -c
+      - log_checkpoints=on
+      - -c
+      - max_wal_senders=5
+      - -c
+      - max_replication_slots=5
+      - -c
+      - wal_keep_size=128MB
+      - -c
+      - hot_standby=on
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-sbdt_bank}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - sbdt-net
+
+  node-bandung:
+    image: postgres:19-alpine
+    container_name: node-bandung
+    hostname: node-bandung
+    restart: "no"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-sbdt_bank}
+    ports:
+      - "5434:5432"
+    volumes:
+      - bandung_data:/var/lib/postgresql
+      - ./docker/postgres/init-bandung:/docker-entrypoint-initdb.d:ro
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - max_prepared_transactions=10
+      - -c
+      - log_checkpoints=on
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-sbdt_bank}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - sbdt-net
+
+  pgadmin:
+    image: dpage/pgadmin4:9.20
+    container_name: pgadmin4
+    hostname: pgadmin4
+    restart: unless-stopped
+    depends_on:
+      node-jakarta-primary:
+        condition: service_healthy
+      node-jakarta-replica:
+        condition: service_healthy
+      node-bandung:
+        condition: service_healthy
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-kelompok10@sbdt.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-admin}
+      PGADMIN_CONFIG_SERVER_MODE: "True"
+      PGADMIN_REPLACE_SERVERS_ON_STARTUP: "True"
+      PGPASS_FILE: /tmp/pgpass
+    ports:
+      - "5050:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+      - ./docker/pgadmin/servers.json:/pgadmin4/servers.json:ro
+      - ./docker/pgadmin/pgpass:/tmp/pgpass:ro
+    networks:
+      - sbdt-net
+
+volumes:
+  jakarta_primary_data:
+  jakarta_replica_data:
+  bandung_data:
+  pgadmin_data:
+
+networks:
+  sbdt-net:
+    driver: bridge

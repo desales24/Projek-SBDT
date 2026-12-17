@@ -1,0 +1,3 @@
+node-jakarta-primary:5432:*:postgres:postgres
+node-jakarta-replica:5432:*:postgres:postgres
+node-bandung:5432:*:postgres:postgres
